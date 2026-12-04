@@ -63,13 +63,13 @@ class CielApp:
         self.build_mascot()
         self.refresh_tasks()
         self.animate()
-        self.poll()
+        self.poll_id = None
 
     def build_window(self):
         self.root.title("Manas Ciel")
         self.root.geometry("530x490")
         self.root.minsize(400, 355)
-        self.root.protocol("WM_DELETE_WINDOW", self.root.withdraw)
+        self.root.protocol("WM_DELETE_WINDOW", self.hide)
         header = ttk.Frame(self.root, padding=10)
         header.pack(fill="x")
         ttk.Label(header, text="Manas Ciel", font=("Segoe UI", 17, "bold")).pack(side="left")
@@ -153,9 +153,23 @@ class CielApp:
         if not self.moved:
             self.show()
 
+    def cancel_poll(self):
+        if self.poll_id is not None:
+            self.root.after_cancel(self.poll_id)
+            self.poll_id = None
+
+    def hide(self):
+        self.cancel_poll()
+        self.root.withdraw()
+
+    def schedule_poll(self):
+        if self.busy and self.poll_id is None:
+            self.poll_id = self.root.after(150, self.poll)
+
     def show(self):
         self.root.deiconify()
         self.root.lift()
+        self.schedule_poll()
 
     def animate(self):
         frames = self.frames["working" if self.busy else "idle"]
@@ -191,6 +205,7 @@ class CielApp:
         self.send_button.configure(state="disabled")
         history = self.history[-10:] + [{"role": "user", "content": prompt}]
         threading.Thread(target=self.request_answer, args=(self.key, history), daemon=True).start()
+        self.schedule_poll()
 
     def request_answer(self, key, history):
         try:
@@ -203,17 +218,17 @@ class CielApp:
             self.results.put((None, "A conexão falhou ou a API não retornou texto. Confira sua conexão e tente novamente."))
 
     def poll(self):
+        self.poll_id = None
         try:
             history, answer = self.results.get_nowait()
         except queue.Empty:
-            pass
+            self.schedule_poll()
         else:
             if history is not None:
                 self.history = history + [{"role": "assistant", "content": answer}]
             self.append("Ciel", answer)
             self.busy = False
             self.send_button.configure(state="normal")
-        self.root.after(150, self.poll)
 
     def refresh_tasks(self):
         self.task_list.delete(*self.task_list.get_children())
@@ -251,6 +266,7 @@ class CielApp:
         messagebox.showinfo("Manas Ciel", "Seu temporizador terminou.", parent=self.root)
 
     def close(self):
+        self.cancel_poll()
         self.db.close()
         self.root.destroy()
 
