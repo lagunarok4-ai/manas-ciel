@@ -21,13 +21,15 @@ PERSONA = (
 
 
 def extract_answer(payload):
+    if not isinstance(payload, dict) or not isinstance(payload.get("output"), list):
+        raise ValueError("Formato inesperado na resposta da API.")
     parts = [
         part.get("text", "") if part["type"] == "output_text" else part.get("refusal", "")
-        for item in payload.get("output", []) if item.get("type") == "message"
+        for item in payload.get("output", []) if isinstance(item, dict) and item.get("type") == "message" and isinstance(item.get("content"), list)
         for part in item.get("content", [])
-        if part.get("type") in {"output_text", "refusal"}
+        if isinstance(part, dict) and part.get("type") in {"output_text", "refusal"}
     ]
-    return "\n".join(filter(None, parts)).strip()
+    return "\n".join((text for text in parts if isinstance(text, str) and text)).strip()
 
 
 def ask_openai(key, history):
