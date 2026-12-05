@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import queue
 import sqlite3
+import time
 import threading
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
@@ -21,13 +22,15 @@ PERSONA = (
 
 
 def extract_answer(payload):
+    if not isinstance(payload, dict) or not isinstance(payload.get("output"), list):
+        raise ValueError("Formato inesperado na resposta da API.")
     parts = [
         part.get("text", "") if part["type"] == "output_text" else part.get("refusal", "")
-        for item in payload.get("output", []) if item.get("type") == "message"
+        for item in payload.get("output", []) if isinstance(item, dict) and item.get("type") == "message" and isinstance(item.get("content"), list)
         for part in item.get("content", [])
-        if part.get("type") in {"output_text", "refusal"}
+        if isinstance(part, dict) and part.get("type") in {"output_text", "refusal"}
     ]
-    return "\n".join(filter(None, parts)).strip()
+    return "\n".join((text for text in parts if isinstance(text, str) and text)).strip()
 
 
 def ask_openai(key, history):
@@ -59,17 +62,21 @@ class CielApp:
         self.busy = False
         self.step = 0
         self.timer = None
+        self.last_activity = time.monotonic()
+        self.animate_after_id = None
+        self.poll_id = None
         self.build_window()
         self.build_mascot()
         self.refresh_tasks()
         self.animate()
-        self.poll()
+        self.root.bind_all("<ButtonPress>", lambda _event: self.note_activity(), add="+")
+        self.root.bind_all("<Key>", lambda _event: self.note_activity(), add="+")
 
     def build_window(self):
         self.root.title("Manas Ciel")
         self.root.geometry("530x490")
         self.root.minsize(400, 355)
-        self.root.protocol("WM_DELETE_WINDOW", self.root.withdraw)
+        self.root.protocol("WM_DELETE_WINDOW", self.hide)
         header = ttk.Frame(self.root, padding=10)
         header.pack(fill="x")
         ttk.Label(header, text="Manas Ciel", font=("Segoe UI", 17, "bold")).pack(side="left")
@@ -153,15 +160,42 @@ class CielApp:
         if not self.moved:
             self.show()
 
+    def cancel_poll(self):
+        if self.poll_id is not None:
+            self.root.after_cancel(self.poll_id)
+            self.poll_id = None
+
+    def hide(self):
+        self.cancel_poll()
+        self.root.withdraw()
+
+    def schedule_poll(self):
+        if self.busy and self.poll_id is None:
+            self.poll_id = self.root.after(150, self.poll)
+
     def show(self):
         self.root.deiconify()
         self.root.lift()
+        self.note_activity()
+        self.schedule_poll()
+
+    def note_activity(self):
+        self.last_activity = time.monotonic()
+        if self.animate_after_id is None:
+            self.animate()
 
     def animate(self):
+        # Ao esconder o chat, o mascote continua visível e pode entregar a resposta.
+        if self.busy and self.poll_id is None:
+            self.consume_result()
+        if not self.busy and time.monotonic() - self.last_activity >= 10:
+            self.sprite.configure(image=self.frames["idle"][0])
+            self.animate_after_id = None
+            return
         frames = self.frames["working" if self.busy else "idle"]
         self.sprite.configure(image=frames[self.step % len(frames)])
         self.step += 1
-        self.root.after(200 if self.busy else 260, self.animate)
+        self.animate_after_id = self.root.after(200 if self.busy else 260, self.animate)
 
     def append(self, speaker, text):
         self.transcript.configure(state="normal")
@@ -188,9 +222,11 @@ class CielApp:
         self.chat_entry.delete(0, "end")
         self.append("Você", prompt)
         self.busy = True
+        self.note_activity()
         self.send_button.configure(state="disabled")
         history = self.history[-10:] + [{"role": "user", "content": prompt}]
         threading.Thread(target=self.request_answer, args=(self.key, history), daemon=True).start()
+        self.schedule_poll()
 
     def request_answer(self, key, history):
         try:
@@ -203,17 +239,21 @@ class CielApp:
             self.results.put((None, "A conexão falhou ou a API não retornou texto. Confira sua conexão e tente novamente."))
 
     def poll(self):
+        self.poll_id = None
+        self.consume_result()
+        self.schedule_poll()
+
+    def consume_result(self):
         try:
             history, answer = self.results.get_nowait()
         except queue.Empty:
-            pass
+            return
         else:
             if history is not None:
                 self.history = history + [{"role": "assistant", "content": answer}]
             self.append("Ciel", answer)
             self.busy = False
             self.send_button.configure(state="normal")
-        self.root.after(150, self.poll)
 
     def refresh_tasks(self):
         self.task_list.delete(*self.task_list.get_children())
@@ -251,6 +291,10 @@ class CielApp:
         messagebox.showinfo("Manas Ciel", "Seu temporizador terminou.", parent=self.root)
 
     def close(self):
+        self.cancel_poll()
+        if self.animate_after_id is not None:
+            self.root.after_cancel(self.animate_after_id)
+            self.animate_after_id = None
         self.db.close()
         self.root.destroy()
 
