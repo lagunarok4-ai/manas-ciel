@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import queue
 import sqlite3
+import time
 import threading
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
@@ -61,11 +62,15 @@ class CielApp:
         self.busy = False
         self.step = 0
         self.timer = None
+        self.last_activity = time.monotonic()
+        self.animate_after_id = None
+        self.poll_id = None
         self.build_window()
         self.build_mascot()
         self.refresh_tasks()
         self.animate()
-        self.poll_id = None
+        self.root.bind_all("<ButtonPress>", lambda _event: self.note_activity(), add="+")
+        self.root.bind_all("<Key>", lambda _event: self.note_activity(), add="+")
 
     def build_window(self):
         self.root.title("Manas Ciel")
@@ -171,13 +176,26 @@ class CielApp:
     def show(self):
         self.root.deiconify()
         self.root.lift()
+        self.note_activity()
         self.schedule_poll()
 
+    def note_activity(self):
+        self.last_activity = time.monotonic()
+        if self.animate_after_id is None:
+            self.animate()
+
     def animate(self):
+        # Ao esconder o chat, o mascote continua visível e pode entregar a resposta.
+        if self.busy and self.poll_id is None:
+            self.consume_result()
+        if not self.busy and time.monotonic() - self.last_activity >= 10:
+            self.sprite.configure(image=self.frames["idle"][0])
+            self.animate_after_id = None
+            return
         frames = self.frames["working" if self.busy else "idle"]
         self.sprite.configure(image=frames[self.step % len(frames)])
         self.step += 1
-        self.root.after(200 if self.busy else 260, self.animate)
+        self.animate_after_id = self.root.after(200 if self.busy else 260, self.animate)
 
     def append(self, speaker, text):
         self.transcript.configure(state="normal")
@@ -204,6 +222,7 @@ class CielApp:
         self.chat_entry.delete(0, "end")
         self.append("Você", prompt)
         self.busy = True
+        self.note_activity()
         self.send_button.configure(state="disabled")
         history = self.history[-10:] + [{"role": "user", "content": prompt}]
         threading.Thread(target=self.request_answer, args=(self.key, history), daemon=True).start()
@@ -221,10 +240,14 @@ class CielApp:
 
     def poll(self):
         self.poll_id = None
+        self.consume_result()
+        self.schedule_poll()
+
+    def consume_result(self):
         try:
             history, answer = self.results.get_nowait()
         except queue.Empty:
-            self.schedule_poll()
+            return
         else:
             if history is not None:
                 self.history = history + [{"role": "assistant", "content": answer}]
@@ -269,6 +292,9 @@ class CielApp:
 
     def close(self):
         self.cancel_poll()
+        if self.animate_after_id is not None:
+            self.root.after_cancel(self.animate_after_id)
+            self.animate_after_id = None
         self.db.close()
         self.root.destroy()
 

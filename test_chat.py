@@ -1,4 +1,5 @@
 import queue
+import time
 import tkinter as tk
 import unittest
 from unittest.mock import Mock, patch
@@ -21,26 +22,41 @@ class ChatLifecycleTest(unittest.TestCase):
         self.app.send_button = Mock()
         self.app.append = Mock()
         self.app.db = Mock()
+        self.app.sprite = Mock()
+        self.app.frames = {"working": ["working"], "idle": ["idle"]}
+        self.app.step = 0
+        self.app.last_activity = time.monotonic()
+        self.app.animate_after_id = None
+        self.addCleanup(self.cancel_timers)
+
+    def cancel_timers(self):
+        for timer in self.clock.call("after", "info"):
+            self.clock.after_cancel(timer)
 
     def test_hide_and_reopen_delivers_once(self):
         app = self.app
+        app.show()
+        app.hide()
+        self.assertIsNone(app.poll_id)
+        app.results.put(([], "resposta"))
+        app.last_activity = time.monotonic() - 11
+        finished = tk.BooleanVar(master=self.clock)
+        self.clock.after(350, finished.set, True)
+        self.clock.call("vwait", str(finished))
+        self.assertFalse(app.busy)
+        app.sprite.configure.assert_called_with(image="idle")
+        self.assertFalse(self.clock.call("after", "info"))
         for _ in range(4):
             app.show()
             app.hide()
-            self.assertFalse(self.clock.call("after", "info"))
-        app.results.put(([], "resposta"))
-        app.show()
         app.show()
         self.assertEqual(len(self.clock.call("after", "info")), 1)
-        finished = tk.BooleanVar(master=self.clock)
-        self.clock.after(200, finished.set, True)
-        self.clock.call("vwait", str(finished))
         app.append.assert_called_once_with("Ciel", "resposta")
-        self.assertFalse(app.busy)
-        self.assertFalse(self.clock.call("after", "info"))
+        self.assertEqual(app.history, [{"role": "assistant", "content": "resposta"}])
 
     def test_exit_cancels_pending_callback(self):
-        self.app.schedule_poll()
+        self.app.show()
+        self.assertEqual(len(self.clock.call('after', 'info')), 2)
         self.app.close()
         self.assertFalse(self.clock.call("after", "info"))
         self.app.root.destroy.assert_called_once()
