@@ -4,6 +4,7 @@ from pathlib import Path
 import queue
 import sqlite3
 import threading
+import time
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 from urllib.error import HTTPError, URLError
@@ -59,11 +60,15 @@ class CielApp:
         self.busy = False
         self.step = 0
         self.timer = None
+        self.last_activity = time.monotonic()
+        self.animate_after_id = None
         self.build_window()
         self.build_mascot()
         self.refresh_tasks()
         self.animate()
         self.poll()
+        self.root.bind_all("<ButtonPress>", lambda _event: self.note_activity(), add="+")
+        self.root.bind_all("<Key>", lambda _event: self.note_activity(), add="+")
 
     def build_window(self):
         self.root.title("Manas Ciel")
@@ -156,12 +161,22 @@ class CielApp:
     def show(self):
         self.root.deiconify()
         self.root.lift()
+        self.note_activity()
+
+    def note_activity(self):
+        self.last_activity = time.monotonic()
+        if self.animate_after_id is None:
+            self.animate()
 
     def animate(self):
+        if not self.busy and time.monotonic() - self.last_activity >= 10:
+            self.sprite.configure(image=self.frames["idle"][0])
+            self.animate_after_id = None
+            return
         frames = self.frames["working" if self.busy else "idle"]
         self.sprite.configure(image=frames[self.step % len(frames)])
         self.step += 1
-        self.root.after(200 if self.busy else 260, self.animate)
+        self.animate_after_id = self.root.after(200 if self.busy else 260, self.animate)
 
     def append(self, speaker, text):
         self.transcript.configure(state="normal")
@@ -188,6 +203,7 @@ class CielApp:
         self.chat_entry.delete(0, "end")
         self.append("Você", prompt)
         self.busy = True
+        self.note_activity()
         self.send_button.configure(state="disabled")
         history = self.history[-10:] + [{"role": "user", "content": prompt}]
         threading.Thread(target=self.request_answer, args=(self.key, history), daemon=True).start()
@@ -251,6 +267,9 @@ class CielApp:
         messagebox.showinfo("Manas Ciel", "Seu temporizador terminou.", parent=self.root)
 
     def close(self):
+        if self.animate_after_id is not None:
+            self.root.after_cancel(self.animate_after_id)
+            self.animate_after_id = None
         self.db.close()
         self.root.destroy()
 
