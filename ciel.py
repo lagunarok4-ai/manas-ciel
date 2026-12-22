@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import queue
 import sqlite3
+import subprocess
 import threading
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
@@ -80,6 +81,18 @@ class CielApp:
         tasks = ttk.Frame(tabs, padding=8)
         tabs.add(chat, text="Conversa")
         tabs.add(tasks, text="Tarefas")
+        games = ttk.Frame(tabs, padding=12)
+        tabs.add(games, text="Jogos")
+        ttk.Label(games, text="StarCraft II · Coleta de minerais").pack(anchor="w")
+        ttk.Label(games, wraplength=350, text=(
+            "O agente do PySC2 joga uma rodada local usando dados de unidades. "
+            "A partida pode terminar mesmo se você fechar a Ciel."
+        )).pack(anchor="w", pady=8)
+        self.sc2_process = None
+        self.sc2_button = ttk.Button(games, text="Jogar uma rodada", command=self.start_sc2)
+        self.sc2_button.pack(anchor="w")
+        self.sc2_status = ttk.Label(games, wraplength=350, text="")
+        self.sc2_status.pack(anchor="w", pady=8)
         self.transcript = tk.Text(chat, wrap="word", state="disabled", font=("Segoe UI", 10))
         self.transcript.pack(fill="both", expand=True)
         self.append("Ciel", "Pronta, Jorge. O que vamos resolver?")
@@ -106,6 +119,44 @@ class CielApp:
         ttk.Button(actions, text="Temporizador", command=self.start_timer).pack(side="right")
         self.timer_status = ttk.Label(tasks, text="")
         self.timer_status.pack(anchor="w", pady=(7, 0))
+
+    def start_sc2(self):
+        if self.sc2_process is not None:
+            return
+        folder = Path(__file__).resolve().parent
+        python = folder / ".venv-sc2" / "Scripts" / "python.exe"
+        if not python.is_file():
+            self.sc2_status.configure(text="Instale o ambiente opcional seguindo STARCRAFT.md.")
+            return
+        self.sc2_log = DATA_DIR / "pysc2.log"
+        command = [
+            str(python), "-m", "pysc2.bin.agent", "--map=CollectMineralShards",
+            "--agent=pysc2.agents.scripted_agent.CollectMineralShardsRaw",
+            "--use_raw_units", "--action_space=RAW", "--max_episodes=1", "--norender",
+        ]
+        try:
+            with self.sc2_log.open("w", encoding="utf-8") as log:
+                self.sc2_process = subprocess.Popen(
+                    command, cwd=folder, stdin=subprocess.DEVNULL, stdout=log,
+                    stderr=subprocess.STDOUT,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+        except OSError as error:
+            self.sc2_status.configure(text=f"Falha ao iniciar o PySC2: {error}")
+            return
+        self.sc2_button.configure(state="disabled")
+        self.sc2_status.configure(text="Iniciando StarCraft II e executando uma rodada…")
+        self.root.after(1000, self.check_sc2)
+
+    def check_sc2(self):
+        code = self.sc2_process.poll()
+        if code is None:
+            self.root.after(1000, self.check_sc2)
+            return
+        self.sc2_process = None
+        self.sc2_button.configure(state="normal")
+        result = "Rodada concluída." if code == 0 else f"Falha do PySC2 (código {code})."
+        self.sc2_status.configure(text=f"{result} Registro: {self.sc2_log}")
 
     def build_mascot(self):
         self.mascot = tk.Toplevel(self.root)
