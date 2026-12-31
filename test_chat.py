@@ -57,6 +57,30 @@ class ChatLifecycleTest(unittest.TestCase):
         self.assertEqual(extract_answer({"output": [None, {"type": "message",
             "content": [None, {"type": "output_text", "text": "ok"}]}]}), "ok")
 
+    def test_unexpected_exception_releases_chat(self):
+        with patch("ciel.ask_openai", side_effect=RuntimeError("falha inesperada")):
+            self.app.request_answer("test", [])
+        self.app.poll()
+        self.assertFalse(self.app.busy)
+        self.app.send_button.configure.assert_called_with(state="normal")
+        self.app.append.assert_called_once()
+
+    def test_display_failure_still_releases_chat(self):
+        self.app.append.side_effect = tk.TclError("janela destruída")
+        self.app.results.put(([], "resposta"))
+        with self.assertRaises(tk.TclError):
+            self.app.poll()
+        self.assertFalse(self.app.busy)
+        self.app.send_button.configure.assert_called_with(state="normal")
+
+    def test_empty_queue_reschedules_only_while_busy(self):
+        self.app.poll()
+        self.assertEqual(len(self.clock.call("after", "info")), 1)
+        self.app.cancel_poll()
+        self.app.busy = False
+        self.app.poll()
+        self.assertFalse(self.clock.call("after", "info"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -218,6 +218,9 @@ class CielApp:
             self.results.put((None, f"A API retornou HTTP {error.code}. {explanations.get(error.code, 'Tente novamente ou confira o modelo configurado.')}"))
         except (URLError, OSError, ValueError):
             self.results.put((None, "A conexão falhou ou a API não retornou texto. Confira sua conexão e tente novamente."))
+        except Exception:
+            # Rede de segurança: qualquer falha inesperada deve liberar o chat, nunca deixá-lo ocupado.
+            self.results.put((None, "Ocorreu um erro inesperado ao consultar a API. Tente novamente."))
 
     def poll(self):
         self.poll_id = None
@@ -226,11 +229,14 @@ class CielApp:
         except queue.Empty:
             self.schedule_poll()
         else:
-            if history is not None:
-                self.history = history + [{"role": "assistant", "content": answer}]
-            self.append("Ciel", answer)
-            self.busy = False
-            self.send_button.configure(state="normal")
+            try:
+                if history is not None:
+                    self.history = history + [{"role": "assistant", "content": answer}]
+                self.append("Ciel", answer)
+            finally:
+                # Mesmo que exibir a resposta falhe, o chat precisa voltar a aceitar mensagens.
+                self.busy = False
+                self.send_button.configure(state="normal")
 
     def refresh_tasks(self):
         self.task_list.delete(*self.task_list.get_children())
